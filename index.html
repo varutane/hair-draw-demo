@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>髪を描き足す（落書きツール試作）| クマドリワークス</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+    background: #f6f3ef; color: #2b2622;
+    padding: 16px 12px 28px;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  @media (prefers-color-scheme: dark) {
+    body { background: #1d1a17; color: #ece7e1; }
+    .panel { background: #2a2521 !important; border-color: #453d35 !important; }
+    button { background: #3a332c !important; color: #ece7e1 !important; border-color: #554a3f !important; }
+    button.on { background: #7a5c2e !important; border-color: #a37f3f !important; }
+    .note { color: #b8afa4 !important; }
+  }
+  header { text-align: center; margin-bottom: 12px; }
+  header h1 { font-size: 20px; letter-spacing: .04em; }
+  header p { margin-top: 6px; font-size: 12px; opacity: .75; }
+  main { width: 100%; max-width: 520px; display: flex; flex-direction: column; gap: 12px; }
+  .panel {
+    background: #fff; border: 1px solid #e3dcd2; border-radius: 14px;
+    padding: 12px; box-shadow: 0 2px 8px rgba(60,45,25,.05);
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .row + .row { margin-top: 10px; }
+  button {
+    appearance: none; border: 1px solid #d8cfc0; background: #faf7f2; color: #2b2622;
+    border-radius: 10px; padding: 9px 12px; font-size: 14px; cursor: pointer;
+  }
+  button.on { background: #f3dfae; border-color: #c9a44e; font-weight: 700; }
+  button.primary { background: #2b2622; color: #fff; border-color: #2b2622; font-weight: 700; }
+  label.lbl { font-size: 13px; min-width: 4.5em; }
+  input[type="range"] { flex: 1; min-width: 120px; }
+  input[type="color"] { width: 44px; height: 36px; border: 1px solid #d8cfc0; border-radius: 8px; background: none; padding: 2px; }
+  .swatch { width: 26px; height: 26px; border-radius: 50%; border: 1px solid rgba(0,0,0,.25); }
+  #stage {
+    position: relative; width: 100%; border-radius: 12px; overflow: hidden;
+    background: repeating-conic-gradient(#ddd 0% 25%, #eee 0% 50%) 0 0/20px 20px;
+    touch-action: none;
+  }
+  #stage canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+  #drawCv { touch-action: none; }
+  #stage.empty { aspect-ratio: 3 / 4; display: flex; align-items: center; justify-content: center; }
+  #stage.empty canvas { display: none; }
+  #emptyMsg { font-size: 14px; opacity: .6; text-align: center; padding: 20px; }
+  .note { font-size: 12px; line-height: 1.7; color: #6f6558; }
+  .val { font-size: 12px; opacity: .7; min-width: 2.5em; text-align: right; }
+  footer { margin-top: 18px; font-size: 12px; opacity: .55; }
+</style>
+</head>
+<body>
+<header>
+  <h1>髪を描き足す</h1>
+  <p>落書きツール試作 — 生成結果の前髪などを、毛束ブラシで描いて足す</p>
+</header>
+<main>
+  <div class="panel">
+    <div class="row">
+      <button id="openBtn" type="button">写真を開く</button>
+      <button id="sampleBtn" type="button">サンプルを使う</button>
+      <input type="file" id="fileInput" accept="image/*" hidden>
+    </div>
+    <p class="note" style="margin-top:8px;">写真はこの枠へドラッグ＆ドロップでも開けます。</p>
+  </div>
+
+  <div id="stage" class="empty">
+    <div id="emptyMsg">写真を開くと、ここに表示されます</div>
+    <canvas id="baseCv"></canvas>
+    <canvas id="drawCv"></canvas>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <button id="brushBtn" type="button" class="on">髪ブラシ</button>
+      <button id="eraserBtn" type="button">消しゴム</button>
+      <button id="pickerBtn" type="button">スポイト</button>
+      <button id="undoBtn" type="button">1つ戻す</button>
+      <button id="clearBtn" type="button">全消し</button>
+    </div>
+    <div class="row">
+      <label class="lbl" for="colorInput">髪の色</label>
+      <input type="color" id="colorInput" value="#3a2a20">
+      <div class="swatch" id="swatch" style="background:#3a2a20;"></div>
+      <span class="note">スポイト：写真の髪をタップすると、その色を取ります</span>
+    </div>
+    <div class="row">
+      <label class="lbl" for="sizeRange">ブラシ太さ</label>
+      <input type="range" id="sizeRange" min="6" max="120" value="42">
+      <span class="val" id="sizeVal">42</span>
+    </div>
+    <div class="row">
+      <button id="dlBtn" type="button" class="primary">元の写真と合成してダウンロード（PNG）</button>
+    </div>
+    <p class="note" style="margin-top:8px;">
+      描いた髪は元写真の上の別レイヤーにあります。消しゴムは描いた分だけを消します。
+      髪ブラシは、ドラッグの方向に沿って細い毛束を何本も流すように描きます。
+    </p>
+  </div>
+</main>
+<footer>クマドリワークス</footer>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const stage = $("stage"), baseCv = $("baseCv"), drawCv = $("drawCv");
+const bctx = baseCv.getContext("2d");
+const dctx = drawCv.getContext("2d", { willReadFrequently: true });
+
+let imgLoaded = false;
+let tool = "brush"; // brush | eraser | picker
+let brushColor = { r: 58, g: 42, b: 32 }; // #3a2a20
+let brushSize = 42;
+let drawing = false;
+let lastPt = null;
+let undoStack = [];
+const UNDO_MAX = 40;
+
+// ---------- color helpers ----------
+function hexToRgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+function rgbToHex(r, g, b) {
+  const c = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
+  return "#" + c(r) + c(g) + c(b);
+}
+function setBrushColor(rgb) {
+  brushColor = rgb;
+  const hex = rgbToHex(rgb.r, rgb.g, rgb.b);
+  $("colorInput").value = hex;
+  $("swatch").style.background = hex;
+}
+// 明暗のばらつき付きで1本分の色を返す
+function strandColor() {
+  const t = (Math.random() - 0.5) * 2;        // -1..1
+  const f = t >= 0 ? 1 + t * 0.55 : 1 + t * 0.45; // 明るく/暗く
+  const r = Math.max(0, Math.min(255, brushColor.r * f + (t > 0.6 ? 18 : 0)));
+  const g = Math.max(0, Math.min(255, brushColor.g * f + (t > 0.6 ? 14 : 0)));
+  const b = Math.max(0, Math.min(255, brushColor.b * f + (t > 0.6 ? 8 : 0)));
+  const a = 0.45 + Math.random() * 0.5;
+  return "rgba(" + Math.round(r) + "," + Math.round(g) + "," + Math.round(b) + "," + a.toFixed(2) + ")";
+}
+
+// ---------- image loading ----------
+function loadImage(src) {
+  const img = new Image();
+  img.onload = () => {
+    const maxSide = 1600;
+    let w = img.naturalWidth, h = img.naturalHeight;
+    const scale = Math.min(1, maxSide / Math.max(w, h));
+    w = Math.round(w * scale); h = Math.round(h * scale);
+    baseCv.width = w; baseCv.height = h;
+    drawCv.width = w; drawCv.height = h;
+    bctx.drawImage(img, 0, 0, w, h);
+    dctx.clearRect(0, 0, w, h);
+    undoStack = [];
+    stage.classList.remove("empty");
+    stage.style.aspectRatio = w + " / " + h;
+    imgLoaded = true;
+  };
+  img.src = src;
+}
+$("openBtn").addEventListener("click", () => $("fileInput").click());
+$("fileInput").addEventListener("change", (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  loadImage(url);
+  e.target.value = "";
+});
+$("sampleBtn").addEventListener("click", () => loadImage("samples/sample.jpg"));
+["dragenter", "dragover"].forEach((ev) =>
+  stage.addEventListener(ev, (e) => { e.preventDefault(); }));
+stage.addEventListener("drop", (e) => {
+  e.preventDefault();
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f && f.type.startsWith("image/")) loadImage(URL.createObjectURL(f));
+});
+
+// ---------- tools ----------
+function setTool(t) {
+  tool = t;
+  $("brushBtn").classList.toggle("on", t === "brush");
+  $("eraserBtn").classList.toggle("on", t === "eraser");
+  $("pickerBtn").classList.toggle("on", t === "picker");
+}
+$("brushBtn").addEventListener("click", () => setTool("brush"));
+$("eraserBtn").addEventListener("click", () => setTool("eraser"));
+$("pickerBtn").addEventListener("click", () => setTool("picker"));
+$("colorInput").addEventListener("input", (e) => setBrushColor(hexToRgb(e.target.value)));
+$("sizeRange").addEventListener("input", (e) => {
+  brushSize = parseInt(e.target.value, 10);
+  $("sizeVal").textContent = e.target.value;
+});
+
+// ---------- undo ----------
+function pushUndo() {
+  try {
+    undoStack.push(drawCv.toDataURL());
+    if (undoStack.length > UNDO_MAX) undoStack.shift();
+  } catch (err) { /* ignore */ }
+}
+$("undoBtn").addEventListener("click", () => {
+  const prev = undoStack.pop();
+  if (prev === undefined) return;
+  const img = new Image();
+  img.onload = () => {
+    dctx.save();
+    dctx.globalCompositeOperation = "source-over";
+    dctx.clearRect(0, 0, drawCv.width, drawCv.height);
+    dctx.drawImage(img, 0, 0);
+    dctx.restore();
+  };
+  img.src = prev;
+});
+$("clearBtn").addEventListener("click", () => {
+  if (!imgLoaded) return;
+  pushUndo();
+  dctx.clearRect(0, 0, drawCv.width, drawCv.height);
+});
+
+// ---------- drawing ----------
+function toCanvasPt(e) {
+  const r = drawCv.getBoundingClientRect();
+  return {
+    x: (e.clientX - r.left) * (drawCv.width / r.width),
+    y: (e.clientY - r.top) * (drawCv.height / r.height),
+  };
+}
+function pickColor(pt) {
+  const x = Math.max(0, Math.min(baseCv.width - 1, Math.floor(pt.x)));
+  const y = Math.max(0, Math.min(baseCv.height - 1, Math.floor(pt.y)));
+  const d = bctx.getImageData(x, y, 1, 1).data;
+  setBrushColor({ r: d[0], g: d[1], b: d[2] });
+  setTool("brush");
+}
+// 毛束スタンプ：中心から進行方向へ、揺らぎのある細い線を複数本
+function stampHair(cx, cy, dx, dy) {
+  const speed = Math.hypot(dx, dy);
+  const ang = speed > 0.01 ? Math.atan2(dy, dx) : -Math.PI / 2;
+  const R = brushSize / 2;
+  const strands = Math.max(5, Math.round(brushSize / 3));
+  dctx.save();
+  dctx.lineCap = "round";
+  for (let i = 0; i < strands; i++) {
+    // ブラシ円内、進行方向と直交する軸上にばらけて配置
+    const off = (Math.random() * 2 - 1) * R;
+    const px = -Math.sin(ang), py = Math.cos(ang);
+    const sx = cx + px * off + (Math.random() - 0.5) * 3;
+    const sy = cy + py * off + (Math.random() - 0.5) * 3;
+    const len = brushSize * (0.9 + Math.random() * 1.1);
+    const a = ang + (Math.random() - 0.5) * 0.35;
+    const ex = sx + Math.cos(a) * len;
+    const ey = sy + Math.sin(a) * len;
+    const mx = sx + Math.cos(a) * len * 0.5 + (Math.random() - 0.5) * brushSize * 0.22;
+    const my = sy + Math.sin(a) * len * 0.5 + (Math.random() - 0.5) * brushSize * 0.22;
+    dctx.strokeStyle = strandColor();
+    dctx.lineWidth = 0.8 + Math.random() * 1.4;
+    dctx.beginPath();
+    dctx.moveTo(sx, sy);
+    dctx.quadraticCurveTo(mx, my, ex, ey);
+    dctx.stroke();
+  }
+  dctx.restore();
+}
+function stampEraser(pt) {
+  dctx.save();
+  dctx.globalCompositeOperation = "destination-out";
+  dctx.beginPath();
+  dctx.arc(pt.x, pt.y, brushSize / 2, 0, Math.PI * 2);
+  dctx.fillStyle = "rgba(0,0,0,1)";
+  dctx.fill();
+  dctx.restore();
+}
+function strokeTo(pt) {
+  if (!lastPt) { lastPt = pt; return; }
+  const dx = pt.x - lastPt.x, dy = pt.y - lastPt.y;
+  const dist = Math.hypot(dx, dy);
+  const step = Math.max(2, brushSize / 6);
+  if (tool === "eraser") {
+    const n = Math.max(1, Math.floor(dist / step));
+    for (let i = 1; i <= n; i++) {
+      stampEraser({ x: lastPt.x + dx * (i / n), y: lastPt.y + dy * (i / n) });
+    }
+  } else {
+    const n = Math.max(1, Math.floor(dist / step));
+    for (let i = 1; i <= n; i++) {
+      stampHair(lastPt.x + dx * (i / n), lastPt.y + dy * (i / n), dx / n, dy / n);
+    }
+  }
+  lastPt = pt;
+}
+drawCv.addEventListener("pointerdown", (e) => {
+  if (!imgLoaded) return;
+  e.preventDefault();
+  const pt = toCanvasPt(e);
+  if (tool === "picker") { pickColor(pt); return; }
+  pushUndo();
+  drawing = true;
+  lastPt = pt;
+  try { drawCv.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+  if (tool === "eraser") stampEraser(pt); else stampHair(pt.x, pt.y, 0, 1);
+});
+drawCv.addEventListener("pointermove", (e) => {
+  if (!drawing) return;
+  e.preventDefault();
+  strokeTo(toCanvasPt(e));
+});
+["pointerup", "pointercancel"].forEach((ev) =>
+  drawCv.addEventListener(ev, () => { drawing = false; lastPt = null; }));
+
+// ---------- download (composite) ----------
+$("dlBtn").addEventListener("click", () => {
+  if (!imgLoaded) return;
+  const out = document.createElement("canvas");
+  out.width = baseCv.width; out.height = baseCv.height;
+  const octx = out.getContext("2d");
+  octx.drawImage(baseCv, 0, 0);
+  octx.drawImage(drawCv, 0, 0);
+  const a = document.createElement("a");
+  a.download = "hair-draw.png";
+  a.href = out.toDataURL("image/png");
+  a.click();
+});
+
+// 初期表示：サンプルを読み込んでおく
+loadImage("samples/sample.jpg");
+</script>
+</body>
+</html>
