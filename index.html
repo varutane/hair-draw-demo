@@ -330,6 +330,22 @@ $("dlBtn").addEventListener("click", () => {
   a.click();
 });
 
+// ---------- 連携：髪型編集デモから下絵を受け取る（kumadori-handoff v1） ----------
+const HANDOFF_SENDERS = ["https://hairstyle-edit-demo.pages.dev"];
+window.addEventListener("message", (e) => {
+  if (!HANDOFF_SENDERS.includes(e.origin)) return;
+  const d = e.data;
+  if (!d || d.type !== "kumadori-handoff" || d.version !== 1) return;
+  const item = (d.images || []).find((it) => it && it.dataUrl);
+  if (item) loadImage(item.dataUrl);
+});
+// 送信側へ「受け取り準備OK」を知らせる（相手オリジンにだけ届く）
+if (window.opener) {
+  HANDOFF_SENDERS.forEach((origin) => {
+    try { window.opener.postMessage({ type: "kumadori-handoff-ready" }, origin); } catch (err) { /* ignore */ }
+  });
+}
+
 // 初期表示：サンプルを読み込んでおく
 loadImage("samples/sample.jpg");
 </script>
